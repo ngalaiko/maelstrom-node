@@ -1,0 +1,37 @@
+when:
+  - event: push
+    branch: '**'
+    tag: '**'
+engine: microvm
+image: nixos
+dependencies: [cargo, rustc, gcc, binutils, curl, gnutar, bzip2, jdk17, graphviz, gnuplot]
+steps:
+  - name: Build nodes and install Maelstrom
+    command: |
+      set -eu
+      unset GITHUB_MIRROR_KEY_B64
+      cargo build --release -p echo-node -p unique-ids-node -p broadcast-node -p g-counter-node -p kafka-node
+      curl -fsSL https://github.com/jepsen-io/maelstrom/releases/download/v0.2.3/maelstrom.tar.bz2 -o maelstrom.tar.bz2
+      echo '2124b6aa66b5dfd273f5e0f12c9bd42e4a8365ebb5bf2c7da2de2e3b42c8561a  maelstrom.tar.bz2' | sha256sum -c -
+      tar -xjf maelstrom.tar.bz2
+  - name: Run all nine challenges
+    command: |
+      unset GITHUB_MIRROR_KEY_B64
+      status=0
+      challenge() {
+        local workload=$1 nodes=$2 seconds=$3 rate=$4
+        shift 4
+        echo "Testing $workload on $nodes nodes: $*"
+        bash maelstrom/maelstrom test --workload "$workload" --bin "target/release/$workload-node" \
+          --node-count "$nodes" --time-limit "$seconds" --rate "$rate" "$@" || status=1
+      }
+      challenge echo 1 10 5
+      challenge unique-ids 3 30 1000 --availability total --nemesis partition
+      challenge broadcast 1 20 10
+      challenge broadcast 5 20 10
+      challenge broadcast 5 20 10 --nemesis partition
+      challenge broadcast 25 20 100 --latency 100
+      challenge broadcast 25 20 100 --latency 100 --nemesis partition
+      challenge g-counter 25 20 100 --nemesis partition
+      challenge kafka 1 20 1000 --concurrency 2n
+      exit "$status"
